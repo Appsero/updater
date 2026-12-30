@@ -197,6 +197,7 @@ class Updater
         }
 
         set_transient($this->cache_key, $value, 3 * HOUR_IN_SECONDS);
+        delete_transient($this->cache_key . '_hold');
     }
 
     /**
@@ -328,7 +329,10 @@ class Updater
     {
         $version_info = $this->get_cached_version_info();
 
-        if (false === $version_info) {
+        if (false === $version_info && !get_transient($this->cache_key . '_hold')) {
+            // Hold other requests off while this one asks, and for 15 minutes if it fails.
+            set_transient($this->cache_key . '_hold', 1, 15 * MINUTE_IN_SECONDS);
+
             $version_info = $this->get_project_latest_version();
             $this->set_cached_version_info($version_info);
         }

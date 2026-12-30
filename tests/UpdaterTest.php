@@ -29,6 +29,8 @@ class UpdaterTest extends TestCase
         Functions\when( 'is_multisite' )->justReturn( false );
         Functions\when( 'get_transient' )->justReturn( false );
         Functions\when( 'set_transient' )->justReturn( true );
+        Functions\when( 'delete_transient' )->justReturn( true );
+        Functions\when( 'is_wp_error' )->justReturn( false );
         Functions\when( 'wp_remote_retrieve_body' )->justReturn( '' );
 
         $GLOBALS['pagenow'] = 'index.php';
@@ -209,5 +211,94 @@ class UpdaterTest extends TestCase
 
         $this->assertArrayHasKey( $this->client->basename, (array) $result->no_update );
         $this->assertFalse( property_exists( $result->no_update[ $this->client->basename ], 'disable_autoupdate' ) );
+    }
+
+    /**
+     * Transient key of the hold that stops the version check from being repeated.
+     *
+     * @return string
+     */
+    private function hold_key(): string
+    {
+        return 'appsero_' . md5( $this->client->slug ) . '_version_info_hold';
+    }
+
+    /**
+     * The bug: a failed version check was not remembered, so every wp-admin and
+     * admin-ajax request repeated the blocking call and waited for its timeout.
+     */
+    public function test_version_check_is_skipped_while_on_hold(): void
+    {
+        Functions\when( 'get_transient' )->alias(
+            function ( $key ) {
+                return $key === $this->hold_key() ? 1 : false;
+            }
+        );
+
+        $updater = new Updater( $this->client );
+
+        $result = $updater->check_plugin_update( new \stdClass() );
+
+        $this->assertSame( 0, $this->client->send_request_calls );
+        $this->assertArrayNotHasKey( $this->client->basename, (array) ( $result->response ?? [] ) );
+    }
+
+    public function test_failed_version_check_keeps_the_hold(): void
+    {
+        $set     = [];
+        $deleted = [];
+
+        Functions\when( 'set_transient' )->alias(
+            function ( $key, $value, $expiration ) use ( &$set ) {
+                $set[ $key ] = $expiration;
+
+                return true;
+            }
+        );
+        Functions\when( 'delete_transient' )->alias(
+            function ( $key ) use ( &$deleted ) {
+                $deleted[] = $key;
+
+                return true;
+            }
+        );
+
+        $updater = new Updater( $this->client );
+
+        $updater->check_plugin_update( new \stdClass() );
+
+        $this->assertSame( 1, $this->client->send_request_calls );
+        $this->assertSame( [ $this->hold_key() => 15 * MINUTE_IN_SECONDS ], $set );
+        $this->assertSame( [], $deleted );
+    }
+
+    public function test_successful_version_check_caches_the_result_and_clears_the_hold(): void
+    {
+        $set     = [];
+        $deleted = [];
+
+        Functions\when( 'wp_remote_retrieve_body' )->justReturn( json_encode( $this->version_info( '2.0.0' ) ) );
+        Functions\when( 'set_transient' )->alias(
+            function ( $key, $value, $expiration ) use ( &$set ) {
+                $set[ $key ] = $expiration;
+
+                return true;
+            }
+        );
+        Functions\when( 'delete_transient' )->alias(
+            function ( $key ) use ( &$deleted ) {
+                $deleted[] = $key;
+
+                return true;
+            }
+        );
+
+        $updater = new Updater( $this->client );
+
+        $result = $updater->check_plugin_update( new \stdClass() );
+
+        $this->assertSame( '2.0.0', $result->response[ $this->client->basename ]->new_version );
+        $this->assertSame( 3 * HOUR_IN_SECONDS, $set[ 'appsero_' . md5( $this->client->slug ) . '_version_info' ] );
+        $this->assertSame( [ $this->hold_key() ], $deleted );
     }
 }
