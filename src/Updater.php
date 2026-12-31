@@ -154,13 +154,6 @@ class Updater
      */
     private function get_cached_version_info()
     {
-        global $pagenow;
-
-        // If updater page, fetch from API now
-        if ('update-core.php' === $pagenow) {
-            return false; // Force to fetch data
-        }
-
         $value = get_transient($this->cache_key);
 
         if (!$value || !isset($value->name)) {
@@ -326,12 +319,31 @@ class Updater
      */
     private function get_version_info()
     {
-        $version_info = $this->get_cached_version_info();
+        global $pagenow;
+
+        $cached_info = $this->get_cached_version_info();
+
+        // The Updates page asks the API even when version info is cached
+        if (false !== $cached_info && 'update-core.php' !== $pagenow) {
+            return $cached_info;
+        }
+
+        $failed_key = $this->cache_key . '_failed';
+
+        // The last check failed, do not repeat the blocking call on every request
+        if (get_transient($failed_key)) {
+            return $cached_info;
+        }
+
+        $version_info = $this->get_project_latest_version();
 
         if (false === $version_info) {
-            $version_info = $this->get_project_latest_version();
-            $this->set_cached_version_info($version_info);
+            set_transient($failed_key, 1, 15 * MINUTE_IN_SECONDS);
+
+            return $cached_info;
         }
+
+        $this->set_cached_version_info($version_info);
 
         return $version_info;
     }
