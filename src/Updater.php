@@ -402,12 +402,33 @@ class Updater
     }
 
     /**
+     * Check if the current request lists or installs plugin updates
+     *
+     * @return bool
+     */
+    private function is_plugin_update_request()
+    {
+        global $pagenow;
+
+        if ('admin-ajax.php' === $pagenow) {
+            return isset($_REQUEST['action']) && 'update-plugin' === $_REQUEST['action'];
+        }
+
+        return in_array($pagenow, ['plugins.php', 'update.php', 'update-core.php'], true);
+    }
+
+    /**
      * Show warning notice for required plugins
      *
      * @return void
      */
     protected function show_warning_notice() {
-        $version_info = $this->get_version_info();
+        // Other admin requests only need the cached info, to keep a blocked update
+        // out of the update count in the admin menu. They must not wait for the API.
+        $version_info = $this->is_plugin_update_request()
+            ? $this->get_version_info()
+            : $this->get_cached_version_info();
+
         if ( false === $version_info || ! is_object( $version_info ) || ! isset( $version_info->new_version ) ) {
             return;
         }

@@ -366,4 +366,82 @@ class UpdaterTest extends TestCase
         $this->assertSame( '2.0.0', $first->response[ $this->client->basename ]->new_version );
         $this->assertSame( '2.0.0', $second->response[ $this->client->basename ]->new_version );
     }
+
+    public function admin_requests(): array
+    {
+        return [
+            'dashboard'          => [ 'index.php', null, 0 ],
+            'post editor'        => [ 'post.php', null, 0 ],
+            'unrelated ajax'     => [ 'admin-ajax.php', 'heartbeat', 0 ],
+            'ajax, no action'    => [ 'admin-ajax.php', null, 0 ],
+            'plugins screen'     => [ 'plugins.php', null, 1 ],
+            'updates page'       => [ 'update-core.php', null, 1 ],
+            'plugin update'      => [ 'update.php', null, 1 ],
+            'ajax plugin update' => [ 'admin-ajax.php', 'update-plugin', 1 ],
+        ];
+    }
+
+    /**
+     * The required-plugins check only matters where updates are listed or
+     * installed, so other admin requests must not wait for the update server.
+     *
+     * @dataProvider admin_requests
+     */
+    public function test_admin_init_asks_the_server_only_where_updates_are_handled( string $page, ?string $action, int $calls ): void
+    {
+        $GLOBALS['pagenow'] = $page;
+
+        if ( null !== $action ) {
+            $_REQUEST['action'] = $action;
+        }
+
+        $this->use_transient_store();
+        $this->server_answers( null );
+
+        ( new Updater( $this->client ) )->admin_init();
+
+        unset( $_REQUEST['action'] );
+
+        $this->assertSame( $calls, $this->client->send_request_calls );
+    }
+
+    /**
+     * The admin menu shows an update count on every screen, so a blocked update
+     * must stay hidden there too, using the cached version info.
+     */
+    public function test_blocked_update_stays_hidden_on_other_screens_without_asking_the_server(): void
+    {
+        $version_info                   = $this->version_info( '2.0.0' );
+        $version_info->required_plugins = (object) [ 'missing-plugin' => '1.0.0' ];
+
+        $this->use_transient_store( [ $this->cache_key() => $version_info ] );
+        Functions\when( 'get_plugins' )->justReturn( [] );
+
+        Filters\expectAdded( 'site_transient_update_plugins' )->once();
+
+        ( new Updater( $this->client ) )->admin_init();
+
+        $this->assertSame( 0, $this->client->send_request_calls );
+    }
+
+    public function test_ajax_update_hides_a_blocked_update_when_nothing_is_cached(): void
+    {
+        $GLOBALS['pagenow'] = 'admin-ajax.php';
+        $_REQUEST['action'] = 'update-plugin';
+
+        $version_info                   = $this->version_info( '2.0.0' );
+        $version_info->required_plugins = (object) [ 'missing-plugin' => '1.0.0' ];
+
+        $this->use_transient_store();
+        $this->server_answers( json_encode( $version_info ) );
+        Functions\when( 'get_plugins' )->justReturn( [] );
+
+        Filters\expectAdded( 'site_transient_update_plugins' )->once();
+
+        ( new Updater( $this->client ) )->admin_init();
+
+        unset( $_REQUEST['action'] );
+
+        $this->assertSame( 1, $this->client->send_request_calls );
+    }
 }
