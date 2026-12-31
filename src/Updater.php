@@ -211,7 +211,9 @@ class Updater
 
         $route = 'v2/update/' . $this->client->hash . '/check';
 
-        $response = $this->client->send_request($params, $route, true);
+        // This call blocks the page load, so give up after 10 seconds. Older
+        // versions of appsero/client ignore the argument and wait 30 seconds.
+        $response = $this->client->send_request($params, $route, true, 10);
 
         if (is_wp_error($response)) {
             return false;

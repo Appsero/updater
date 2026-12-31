@@ -330,6 +330,16 @@ class UpdaterTest extends TestCase
         $this->assertArrayNotHasKey( $this->cache_key() . '_failed', $store );
     }
 
+    public function test_update_check_waits_ten_seconds_at_most(): void
+    {
+        $this->use_transient_store();
+        $this->server_answers( null );
+
+        ( new Updater( $this->client ) )->check_plugin_update( new \stdClass() );
+
+        $this->assertSame( 10, $this->client->request_timeout );
+    }
+
     public function test_updates_page_asks_the_server_even_when_version_info_is_cached(): void
     {
         $GLOBALS['pagenow'] = 'update-core.php';
