@@ -190,6 +190,22 @@ class Updater
         }
 
         set_transient($this->cache_key, $value, 3 * HOUR_IN_SECONDS);
+
+        // Used only when a later check fails. The download link in the version
+        // info is valid for 24 hours, so do not keep it longer.
+        set_transient($this->cache_key . '_last_good', $value, 24 * HOUR_IN_SECONDS);
+    }
+
+    /**
+     * Get the version info from the last successful check
+     *
+     * @return object|bool
+     */
+    private function get_last_good_version_info()
+    {
+        $value = get_transient($this->cache_key . '_last_good');
+
+        return is_object($value) ? $value : false;
     }
 
     /**
@@ -332,17 +348,19 @@ class Updater
 
         $failed_key = $this->cache_key . '_failed';
 
-        // The last check failed, do not repeat the blocking call on every request
+        // The last check failed, do not repeat the blocking call on every request.
+        // Without the last good info, an update_plugins transient rebuilt now would
+        // lose the update until its next rebuild, which can take 12 hours.
         if (get_transient($failed_key)) {
-            return $cached_info;
+            return $cached_info ?: $this->get_last_good_version_info();
         }
 
         $version_info = $this->get_project_latest_version();
 
         if (false === $version_info) {
-            set_transient($failed_key, 1, 15 * MINUTE_IN_SECONDS);
+            set_transient($failed_key, 1, 5 * MINUTE_IN_SECONDS);
 
-            return $cached_info;
+            return $cached_info ?: $this->get_last_good_version_info();
         }
 
         $this->set_cached_version_info($version_info);

@@ -294,8 +294,71 @@ class UpdaterTest extends TestCase
         $updater->check_plugin_update( new \stdClass() );
 
         $this->assertSame( 1, $this->client->send_request_calls );
-        $this->assertSame( 15 * MINUTE_IN_SECONDS, $store[ $this->cache_key() . '_failed' ][1] );
+        $this->assertSame( 5 * MINUTE_IN_SECONDS, $store[ $this->cache_key() . '_failed' ][1] );
         $this->assertArrayNotHasKey( $this->cache_key(), $store );
+        $this->assertArrayNotHasKey( $this->cache_key() . '_last_good', $store );
+    }
+
+    /**
+     * WordPress rebuilds the update_plugins transient from scratch. If the plugin
+     * is left out because one check failed, the update stays hidden until the next
+     * rebuild, which can be 12 hours later.
+     */
+    public function test_known_update_survives_a_failed_check_after_the_cache_expired(): void
+    {
+        $store = $this->use_transient_store();
+        $this->server_answers( json_encode( $this->version_info( '2.0.0' ) ) );
+
+        $updater = new Updater( $this->client );
+        $updater->check_plugin_update( new \stdClass() );
+
+        $this->assertSame( 24 * HOUR_IN_SECONDS, $store[ $this->cache_key() . '_last_good' ][1] );
+
+        unset( $store[ $this->cache_key() ] ); // The three hours are over.
+        $this->server_answers( null );
+
+        $failed     = $updater->check_plugin_update( new \stdClass() );
+        $remembered = $updater->check_plugin_update( new \stdClass() );
+
+        $this->assertSame( 2, $this->client->send_request_calls );
+        $this->assertSame( '2.0.0', $failed->response[ $this->client->basename ]->new_version );
+        $this->assertSame( '2.0.0', $remembered->response[ $this->client->basename ]->new_version );
+    }
+
+    public function test_blocked_update_stays_hidden_when_the_check_fails_after_the_cache_expired(): void
+    {
+        $GLOBALS['pagenow'] = 'plugins.php';
+
+        $version_info                   = $this->version_info( '2.0.0' );
+        $version_info->required_plugins = (object) [ 'missing-plugin' => '1.0.0' ];
+
+        $this->use_transient_store( [ $this->cache_key() . '_last_good' => $version_info ] );
+        $this->server_answers( null );
+        Functions\when( 'get_plugins' )->justReturn( [] );
+
+        Filters\expectAdded( 'site_transient_update_plugins' )->once();
+
+        ( new Updater( $this->client ) )->admin_init();
+    }
+
+    /**
+     * Theme answers have no name, so they are never read from the three hour cache.
+     */
+    public function test_known_theme_update_survives_a_failed_check(): void
+    {
+        $this->client->type = 'theme';
+
+        $this->use_transient_store();
+        $this->server_answers( json_encode( [ 'slug' => $this->client->slug, 'new_version' => '2.0.0' ] ) );
+
+        $updater = new Updater( $this->client );
+        $updater->check_theme_update( new \stdClass() );
+
+        $this->server_answers( null );
+
+        $result = $updater->check_theme_update( new \stdClass() );
+
+        $this->assertSame( '2.0.0', $result->response[ $this->client->slug ]['new_version'] );
     }
 
     public function test_check_runs_again_once_the_failure_is_forgotten(): void
@@ -306,7 +369,7 @@ class UpdaterTest extends TestCase
         $updater = new Updater( $this->client );
         $updater->check_plugin_update( new \stdClass() );
 
-        unset( $store[ $this->cache_key() . '_failed' ] ); // The 15 minutes are over.
+        unset( $store[ $this->cache_key() . '_failed' ] ); // The 5 minutes are over.
         $this->server_answers( json_encode( $this->version_info( '2.0.0' ) ) );
 
         $result = $updater->check_plugin_update( new \stdClass() );
