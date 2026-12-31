@@ -1,5 +1,10 @@
 # AppSero Client Updater
 
+### Version 2.3.8
+- Fixed: A failed update check no longer blocks every admin request
+- Fixed: A known update stays visible when an update check fails
+- Changed: The update check waits 10 seconds at most (needs AppSero Client 2.0.8)
+
 ### Version 2.3.5
 - Fixed: Missing methods added to prevent a fatal error
 
